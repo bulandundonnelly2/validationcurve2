@@ -118,7 +118,7 @@ async function generateGrowthRoutes(req,res){
    let critique='';
    for(let attempt=0;attempt<2;attempt++){
     const perRouteInstructions=instructions+'\nGenerate ONLY the '+id+' route, not all five. Output JSON containing exactly one field: route. route.id MUST equal '+id+'. Include recommendation_priority 0–5. Keep content concise, specific, and realistic.'+(critique?'\nPREVIOUS RESPONSE REJECTED: '+critique+'. Rewrite the entire route with measurable venture-specific steps, no generic phases.':'');
-    let response;
+    let response,data;
     try{response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
      method:'POST',headers:{'content-type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},
      body:JSON.stringify({
@@ -127,14 +127,16 @@ async function generateGrowthRoutes(req,res){
       generationConfig:{responseMimeType:'application/json',responseJsonSchema:schemaForRoute,maxOutputTokens:7200,thinkingConfig:{thinkingBudget:0}}
      }),
      signal:AbortSignal.timeout(24000)
-    });}
+    });
+     if(response.ok)data=await response.json();
+    }
     catch(err){
      // One route timing out should be retried once without discarding
      // successfully generated siblings.
      const timeout=err?.name==='TimeoutError'||err?.name==='AbortError';
-     if(timeout&&attempt===0){
-      critique='The previous request timed out. Return a concise complete JSON route within the step limit';
-      console.warn('growth_route_timeout_retry',{route:id});
+     if((timeout||err?.name==='SyntaxError')&&attempt===0){
+      critique=timeout?'The previous request timed out. Return a concise complete JSON route within the step limit':'The previous response body was incomplete. Return a complete JSON route';
+      console.warn('growth_route_response_retry',{route:id,reason:err.name});
       continue;
      }
      throw err;
@@ -146,7 +148,7 @@ async function generateGrowthRoutes(req,res){
      const label=response.status===429?'Gemini rate limit':response.status===403?'Gemini key or API permission':response.status===400?'Gemini request schema':response.status>=500?'Gemini service unavailable':'Gemini API error';
      throw Object.assign(new Error(label+' ('+response.status+')'),{code:'MODEL_'+response.status});
     }
-    const data=await response.json(),candidate=data.candidates?.[0];
+    const candidate=data?.candidates?.[0];
     const output=candidate?.content?.parts?.map(p=>p.text||'').join('')||'';
     if(!output){
      if(attempt===0){critique='The previous response was empty. Return valid complete route JSON';continue}
@@ -158,7 +160,7 @@ async function generateGrowthRoutes(req,res){
      if(attempt===0){critique='The previous response was incomplete JSON. Return a concise complete route';continue}
      throw new Error('Gemini returned incomplete JSON for '+id);
     }
-    if(!parsedOne.route||parsedOne.route.id!==id){
+    if(!parsedOne?.route||parsedOne.route.id!==id){
      if(attempt===0){critique='The response did not contain route '+id+'. Return only that route';continue}
      throw new Error('Gemini returned incorrect route '+id);
     }
