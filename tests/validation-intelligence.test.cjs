@@ -487,7 +487,7 @@ test('Historical document outcomes import as Achieved with founder-reported prov
  assert.equal(status({...past,evidence_direction:'mixed'},true),'Achieved');
  assert.equal(status({...past,evidence_direction:'unclear'},true),'Achieved');
  const submit=sourceBetween("$('#planForm').onsubmit=async", 'const ambitionProfiles=');
- assert.match(submit,/status:importedMilestoneStatus\(m,!!\(file\|\|\$\('#planResults'\)\.value\.trim\(\)\)\)/);
+ assert.match(submit,/status:importedMilestoneStatus\(m,!!\(file\|\|assessmentInputs\.evidenceSoFar\)\)/);
  assert.match(submit,/evidence_source_type:'founder'/);
 });
 test('Future, unsourced and no-outcome milestones stay Not started on PPTX import',()=>{
@@ -539,9 +539,9 @@ test('Plan generation sends all three selections even with a PowerPoint upload',
  assert.match(handler,/ventureType:\$\('#planBusinessType'\)\.value/);
  assert.match(handler,/stage:\$\('#planStage'\)\.value/);
  assert.match(handler,/evidenceSoFar:\$\('#planResults'\)\.value\.trim\(\)/);
- assert.match(handler,/importedMilestoneStatus\(m,!!\(file\|\|\$\('#planResults'\)\.value\.trim\(\)\)\)/);
- assert.match(handler,/assessmentInputs:\{ventureType:/);
- assert.match(handler,/comparisonBusinessType=\$\('#planBusinessType'\)\.value\|\|inferredBusinessType/);
+ assert.match(handler,/importedMilestoneStatus\(m,!!\(file\|\|assessmentInputs\.evidenceSoFar\)\)/);
+ assert.match(handler,/const assessmentInputs=\{ventureType:/);
+ assert.match(handler,/comparisonBusinessType=assessmentInputs\.ventureType\|\|inferredBusinessType/);
 });
 test('Explicit business type takes precedence over ambiguous business descriptions',()=>{
  const section=sourceBetween('function inferredBusinessType(){','/* Responsive planning routes');
@@ -551,7 +551,7 @@ test('Explicit business type takes precedence over ambiguous business descriptio
 
 test('Past results can generate an achieved milestone without a file',()=>{
  const handler=sourceBetween("$('#planForm').onsubmit=async",'const ambitionProfiles=');
- assert.match(handler,/!\$\('#planResults'\)\.value\.trim\(\)/);
+ assert.match(handler,/!assessmentInputs\.evidenceSoFar/);
  const src=sourceBetween('function importedMilestoneStatus(', "$('#planForm').onsubmit=async");
  const status=vm.runInNewContext(src+'\nimportedMilestoneStatus');
  assert.equal(status({title:'Paid field pilot',reported_evidence:'One farm paid £450',evidence_source:'one farm paid £450',evidence_direction:'positive'},true),'Achieved');
@@ -577,9 +577,9 @@ test('New text-based venture does not inherit identity of a previous saved profi
 });
 test('New idea and historical results do not send stale venture profile to assessment',()=>{
  const handler=sourceBetween("$('#planForm').onsubmit=async",'const ambitionProfiles=');
- assert.match(handler,/!file&&!\$\('#ambitions'\)\.value\.trim\(\)&&!\$\('#planResults'\)\.value\.trim\(\)\?getContext\(\):\{\}/);
+ assert.match(handler,/!file&&!ambitions&&!assessmentInputs\.evidenceSoFar\?getContext\(\):\{\}/);
  assert.match(handler,/ventureIdentity:\{name:data\.venture_name/);
- assert.match(handler,/assessmentInputs:\{ventureType:/);
+ assert.match(handler,/const assessmentInputs=\{ventureType:/);
 });
 
 test('Growth-route step count validator enforces chosen maximum',()=>{
@@ -607,7 +607,7 @@ test('Growth-route generation retries timeout and incomplete JSON at most once',
  assert.ok(start>=0&&end>start,'Per-route retry helper present');
  const request=api.slice(start,end);
  assert.match(request,/for\(let attempt=0;attempt<2;attempt\+\+\)/);
- assert.match(request,/if\(timeout&&attempt===0\)/);
+ assert.match(request,/if\(\(timeout\|\|err\?\.name==='SyntaxError'\)&&attempt===0\)/);
  assert.match(request,/if\(attempt===0\)\{critique='The previous response was empty/);
  assert.match(request,/if\(attempt===0\)\{critique='The previous response was incomplete JSON/);
  assert.match(request,/if\(attempt===0\)\{critique='The response did not contain route /);
@@ -630,4 +630,32 @@ test('Moving upload below context keeps its automatic analysis and retry behavio
  assert.match(change,/submitSelectedPlanDocument\(\)/);
  assert.match(change,/file\.size>2500000/);
  assert.match(html,/\$\('#retryPlanAnalysis'\)\.onclick=submitSelectedPlanDocument/);
+});
+
+test('Cached routes above the selected maximum are discarded',()=>{
+ const src=sourceBetween('function usableCachedGrowthRoutes(){','function updateRouteGenerationStatus(');
+ const routes=Array.from({length:5},(_,id)=>({id,steps:[{},{},{}]}));
+ const context={state:{growthRouteCache:{routes}},routeMilestoneCount:()=>3};
+ assert.equal(vm.runInNewContext(src+'\ntailoredRoute(0)',context),routes[0]);
+ routes[4].steps.push({});
+ assert.equal(vm.runInNewContext(src+'\ntailoredRoute(0)',context),null);
+});
+
+test('A malformed route response body gets one retry and can recover',async()=>{
+ const api=fs.readFileSync(path.join(__dirname,'../api/assess.js'),'utf8');
+ const validator=api.slice(api.indexOf('function routeStepCountIssue('),api.indexOf('async function generateGrowthRoutes('));
+ const request=api.slice(api.indexOf('async function requestOneRoute('),api.indexOf('const generated=await Promise.allSettled('));
+ const route={id:'steady',steps:[{},{},{}]};
+ let attempts=0;
+ const run=vm.runInNewContext(validator+request+'\nrequestOneRoute',{
+  instructions:'',model:'test',process:{env:{}},c:{},milestones:[],count:3,schemaForRoute:{},
+  AbortSignal:{timeout:()=>undefined},console:{warn(){},error(){}},
+  fetch:async()=>({ok:true,json:async()=>{
+   if(++attempts===1)throw new SyntaxError('Incomplete response body');
+   return {candidates:[{content:{parts:[{text:JSON.stringify({route})}]}}]};
+  }}),
+  assessRouteSpecificity:()=>({ok:true}),diagnoseRoute:()=>({matches:true})
+ });
+ assert.equal((await run('steady')).id,'steady');
+ assert.equal(attempts,2);
 });
