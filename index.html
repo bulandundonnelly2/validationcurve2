@@ -922,16 +922,20 @@ function importedMilestoneStatus(m,fromDocument){
  return report&&excerpt&&['positive','negative','mixed','unclear'].includes(direction)
   ?'Achieved':'Not started';
 }
-$('#planForm').onsubmit=async e=>{e.preventDefault();const file=$('#planFile').files[0];if(!file&&!$('#ambitions').value.trim()&&!$('#planResults').value.trim()&&!getContext().description&&!getContext().ambition){$('#planStatus').textContent='Please select a document or describe your venture before creating a curve.';return}if(state.plan?.milestones?.length&&!confirm('Creating a new plan will replace the current plan. Continue?'))return;if(file&&file.size>2500000){$('#planStatus').textContent='Please choose a file under 2.5 MB.';return}let button=$('#generatePlan');if(button.disabled)return;button.disabled=true;button.textContent='Generating curve…';$('#planFile').disabled=true;$('#retryPlanAnalysis').hidden=true;$('#planStatus').textContent='';if(file)$('#selectedPlanFile').textContent=file.name+' · Analysing document…';$('#curveGeneratingMessage').textContent=file?'Reading '+file.name+'…':'Analysing your business idea…';document.body.classList.add('curve-loading');const timeoutController=new AbortController();const timeoutId=setTimeout(()=>timeoutController.abort(),60000);try{const base64=file?await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Could not read the document.'));reader.readAsDataURL(file)}):'';$('#curveGeneratingMessage').textContent='Assessing evidence and building milestone paths…';let r=await fetch('/api/assess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'plan',name:file?.name||'',file:base64,ambitions:$('#ambitions').value.trim(),horizon:$('#horizon').value.trim(),context:{...(!file&&!$('#ambitions').value.trim()&&!$('#planResults').value.trim()?getContext():{}),ventureType:$('#planBusinessType').value,stage:$('#planStage').value,evidenceSoFar:$('#planResults').value.trim()}}),signal:timeoutController.signal});let data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||(r.status===413?'This file is too large for the server. Try a smaller presentation.':r.status===429?'The analysis service is busy. Please try again shortly.':r.status>=500?'The analysis service could not complete the request. Please retry.':'Could not generate the plan.'));if(!Array.isArray(data.milestones)||!data.milestones.length)throw Error('The analysis returned no usable milestones. Your existing curve has not changed. Please try again.');state.plan={summary:data.summary,businessDiagnosis:data.business_diagnosis||null,fromDocument:!!file,
- ventureIdentity:{name:data.venture_name||'',description:data.venture_description||data.summary||'',ventureType:$('#planBusinessType').value||data.venture_type||'',stage:$('#planStage').value||data.venture_stage||''},
- ambition:$('#ambitions').value.trim(),horizon:$('#horizon').value.trim(),
- assessmentInputs:{ventureType:$('#planBusinessType').value,stage:$('#planStage').value,evidenceSoFar:$('#planResults').value.trim()},
+$('#planForm').onsubmit=async e=>{e.preventDefault();const file=$('#planFile').files[0];
+ const ambitions=$('#ambitions').value.trim(),horizon=$('#horizon').value.trim();
+ const assessmentInputs={ventureType:$('#planBusinessType').value,stage:$('#planStage').value,evidenceSoFar:$('#planResults').value.trim()};
+ const context={...(!file&&!ambitions&&!assessmentInputs.evidenceSoFar?getContext():{}),...assessmentInputs};
+ if(!file&&!ambitions&&!assessmentInputs.evidenceSoFar&&!getContext().description&&!getContext().ambition){$('#planStatus').textContent='Please select a document or describe your venture before creating a curve.';return}if(state.plan?.milestones?.length&&!confirm('Creating a new plan will replace the current plan. Continue?'))return;if(file&&file.size>2500000){$('#planStatus').textContent='Please choose a file under 2.5 MB.';return}let button=$('#generatePlan');if(button.disabled)return;button.disabled=true;button.textContent='Generating curve…';$('#planFile').disabled=true;$('#retryPlanAnalysis').hidden=true;$('#planStatus').textContent='';if(file)$('#selectedPlanFile').textContent=file.name+' · Analysing document…';$('#curveGeneratingMessage').textContent=file?'Reading '+file.name+'…':'Analysing your business idea…';document.body.classList.add('curve-loading');const timeoutController=new AbortController();const timeoutId=setTimeout(()=>timeoutController.abort(),60000);try{const base64=file?await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Could not read the document.'));reader.readAsDataURL(file)}):'';$('#curveGeneratingMessage').textContent='Assessing evidence and building milestone paths…';let r=await fetch('/api/assess',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'plan',name:file?.name||'',file:base64,ambitions,horizon,context}),signal:timeoutController.signal});let data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||(r.status===413?'This file is too large for the server. Try a smaller presentation.':r.status===429?'The analysis service is busy. Please try again shortly.':r.status>=500?'The analysis service could not complete the request. Please retry.':'Could not generate the plan.'));if(!Array.isArray(data.milestones)||!data.milestones.length)throw Error('The analysis returned no usable milestones. Your existing curve has not changed. Please try again.');state.plan={summary:data.summary,businessDiagnosis:data.business_diagnosis||null,fromDocument:!!file,
+ ventureIdentity:{name:data.venture_name||'',description:data.venture_description||data.summary||'',ventureType:assessmentInputs.ventureType||data.venture_type||'',stage:assessmentInputs.stage||data.venture_stage||''},
+ ambition:ambitions,horizon,
+ assessmentInputs,
  milestones:data.milestones.map(m=>({
   ...m,
-  status:importedMilestoneStatus(m,!!(file||$('#planResults').value.trim())),
+  status:importedMilestoneStatus(m,!!(file||assessmentInputs.evidenceSoFar)),
   // A source excerpt from the uploaded deck is a founder claim; do not
   // promote it to an independently checked evidence source.
-  ...(importedMilestoneStatus(m,!!(file||$('#planResults').value.trim()))==='Achieved'?{evidence_source_type:'founder'}:{}),
+  ...(importedMilestoneStatus(m,!!(file||assessmentInputs.evidenceSoFar))==='Achieved'?{evidence_source_type:'founder'}:{}),
   value_assessment:{
     potential_value:Number.isInteger(m.potential_value)?Math.max(0,Math.min(5,m.potential_value)):Math.max(0,Math.min(5,Number(m.validation_level)||1)),
     difficulty:Number.isInteger(m.difficulty)?Math.max(1,Math.min(5,m.difficulty)):3,
@@ -942,7 +946,7 @@ $('#planForm').onsubmit=async e=>{e.preventDefault();const file=$('#planFile').f
  // A new upload is a new venture context. Do not merge unrelated profile,
  // source evidence, manually selected business type, or cached growth routes.
  state.growthRouteCache=null;
- state.comparisonBusinessType=$('#planBusinessType').value||inferredBusinessType();
+ state.comparisonBusinessType=assessmentInputs.ventureType||inferredBusinessType();
  // New plans start with their own proposed validation curve only.
  // Comparison strategies are opt-in, not automatically generated overlays.
  state.comparisonCurves=[];
@@ -1521,9 +1525,12 @@ function effectiveRouteFit(id,route){
  }
  return {suitability:route?.suitability||'unknown',label:route?.suitability==='low'?'Low suitability':route?.suitability==='high'?'High suitability':'Moderate suitability',reason:route?.suitability_reason||'Route fit is pending an assessment.',changes:route?.changes_needed||''};
 }
+function usableCachedGrowthRoutes(){
+ const routes=state.growthRouteCache?.routes,count=routeMilestoneCount();
+ return routes?.length===5&&routes.every(route=>Array.isArray(route?.steps)&&route.steps.length>=3&&route.steps.length<=count)?routes:null;
+}
 function tailoredRoute(id){
- const cache=state.growthRouteCache;
- return cache?.routes?.find(r=>r.id===id)||null;
+ return usableCachedGrowthRoutes()?.find(r=>r.id===id)||null;
 }
 function updateRouteGenerationStatus(message,kind){
  const el=$('#routeGenerationStatus');
@@ -1538,7 +1545,7 @@ async function generateTailoredRoutes(force=false){
  const signature=growthRouteSignature();
  // Ordinary edits to the user's milestone journey never trigger a new strategy.
  // Only a deliberate reassessment can adopt changed evidence or assumptions.
- if(state.growthRouteCache?.routes?.length===5 && (!force||state.growthRouteCache.signature===signature)){
+ if(usableCachedGrowthRoutes() && (!force||state.growthRouteCache.signature===signature)){
   updateRouteGenerationStatus(state.growthRouteCache.signature===signature?'Routes saved':'Routes saved · Reassess to include milestone changes','ready');
   return;
  }
